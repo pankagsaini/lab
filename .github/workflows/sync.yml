@@ -1,0 +1,116 @@
+name: Publish independent Lab
+on:
+  workflow_dispatch:
+  schedule:
+    # UTC. After each public build with one late-build catch-up.
+    - cron: '39 3,12,15 * * *'
+    - cron: '17 5,14,17 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: independent-pages
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.repository == 'pankagsaini/lab' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      changed: ${{ steps.source.outputs.changed }}
+      revision: ${{ steps.source.outputs.revision }}
+      manifest: ${{ steps.stage.outputs.manifest }}
+    steps:
+      - name: Compare the public build with the deployed receipt
+        id: source
+        run: |
+          set -euo pipefail
+          sha=$(git ls-remote https://github.com/pankagsaini/volatility-lab.git refs/heads/public-site | cut -f1)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "revision=$sha" >> "$GITHUB_OUTPUT"
+          if ! curl -fsS --max-time 15 "https://pankagsaini.github.io/lab/build.txt?run=$GITHUB_RUN_ID" | grep -Fxq "$sha"; then
+            echo "changed=yes" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: steps.source.outputs.changed == 'yes'
+        with:
+          persist-credentials: false
+      - name: Verify the exact release without executing it
+        if: steps.source.outputs.changed == 'yes'
+        id: stage
+        env:
+          REVISION: ${{ steps.source.outputs.revision }}
+        run: |
+          set -euo pipefail
+          git clone --depth=1 --single-branch --branch public-site https://github.com/pankagsaini/volatility-lab.git "$RUNNER_TEMP/source"
+          test "$(git -C "$RUNNER_TEMP/source" rev-parse HEAD)" = "$REVISION"
+          python3 verify.py "$RUNNER_TEMP/source" "$RUNNER_TEMP/publish" "$REVISION"
+          echo "manifest=$(sha256sum "$RUNNER_TEMP/publish/release.sha256" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
+        if: steps.source.outputs.changed == 'yes'
+        with:
+          path: ${{ runner.temp }}/publish
+  publish:
+    needs: check
+    if: needs.check.outputs.changed == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Refuse a superseded release
+        env:
+          REVISION: ${{ needs.check.outputs.revision }}
+        run: |
+          test "$(git ls-remote https://github.com/pankagsaini/volatility-lab.git refs/heads/public-site | cut -f1)" = "$REVISION"
+      - id: deploy
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
+      - name: Match the deployed version and manifest
+        env:
+          REVISION: ${{ needs.check.outputs.revision }}
+          MANIFEST: ${{ needs.check.outputs.manifest }}
+        run: |
+          set -euo pipefail
+          for n in {1..10}; do
+            base=https://pankagsaini.github.io/lab
+            if curl -fsS --max-time 10 "$base/build.txt?run=$GITHUB_RUN_ID&n=$n" | grep -Fxq "$REVISION" &&
+               curl -fsS --max-time 10 "$base/release.sha256?run=$GITHUB_RUN_ID&n=$n" > release.sha256 &&
+               echo "$MANIFEST  release.sha256" | sha256sum -c -; then exit 0; fi
+            sleep 6
+          done
+          exit 1
+  receipt:
+    needs: [check, publish]
+    if: needs.publish.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    steps:
+      - name: Record successful syncs on the separate delivery branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ needs.check.outputs.revision }}
+          MANIFEST: ${{ needs.check.outputs.manifest }}
+        run: |
+          set -euo pipefail
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ && "$MANIFEST" =~ ^[0-9a-f]{64}$ ]]
+          git init -q -b delivery
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git config credential.helper '!gh auth git-credential'
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if test -n "$(git ls-remote origin refs/heads/delivery)"; then
+            git fetch -q --depth 1 origin refs/heads/delivery
+            git reset --soft FETCH_HEAD
+          fi
+          printf '%s\n' "$REVISION" "$MANIFEST" "$GITHUB_RUN_ID" > delivery.txt
+          git add delivery.txt
+          git commit -qm "Verify public build $REVISION"
+          git push origin HEAD:refs/heads/delivery
