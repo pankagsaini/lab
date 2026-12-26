@@ -23,6 +23,18 @@ def check(ok):
         raise ValueError("Unexpected public release")
 
 
+def decision(revision, expected, served_revision, served_manifest, receipt):
+    """Compare exact bytes. A previous partial sync can repair only its receipt."""
+    check(re.fullmatch("[0-9a-f]{40}", revision))
+    check(re.fullmatch("[0-9a-f]{64}", expected))
+    head = (revision + "\n").encode("ascii")
+    if served_revision != head or sha256(served_manifest).hexdigest() != expected:
+        return "publish"
+    if not re.fullmatch(head + expected.encode("ascii") + rb"\n[1-9][0-9]*\n", receipt):
+        return "repair"
+    return "current"
+
+
 def stage(source, dest, revision):
     check(re.fullmatch("[0-9a-f]{40}", revision))
     for item in source.rglob("*"):
@@ -56,4 +68,10 @@ def stage(source, dest, revision):
 
 
 if __name__ == "__main__":
-    stage(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3])
+    if sys.argv[1] == "--compare":
+        folder = Path(sys.argv[2])
+        print(decision(sys.argv[3], sys.argv[4], *(
+            (folder / f).read_bytes() for f in ("build.txt", "served.sha256", "receipt.txt")
+        )))
+    else:
+        stage(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3])

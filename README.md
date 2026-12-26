@@ -17,6 +17,6 @@ Both addresses use GitHub Pages and share market data. Changing addresses can he
 
 ## Check a publication
 
-Compare the [published revision](https://pankagsaini.github.io/lab/build.txt) with the [last successful delivery](https://github.com/pankagsaini/lab/blob/delivery/delivery.txt). If they differ, review the [sync runs](https://github.com/pankagsaini/lab/actions/workflows/sync.yml).
+Compare the [published revision](https://pankagsaini.github.io/lab/build.txt) with the [last successful delivery](https://github.com/pankagsaini/lab/blob/delivery/delivery.txt). Each sync checks both the revision and the manifest. If both match and the receipt is missing or stale, it verifies the served files again and restores the receipt without rebuilding the site. If the checks keep failing, review the [sync runs](https://github.com/pankagsaini/lab/actions/workflows/sync.yml).
 
 Dashboard and model changes belong in the [main repository](https://github.com/pankagsaini/volatility-lab). This repository contains the [file checks](verify.py) and [publishing workflow](.github/workflows/sync.yml).

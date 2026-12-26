@@ -1,5 +1,7 @@
 name: Publish independent Lab
 on:
+  pull_request:
+    branches: [main]
   workflow_dispatch:
   schedule:
     # UTC. After each public build with one late-build catch-up.
@@ -10,35 +12,56 @@ permissions:
   contents: read
 
 concurrency:
-  group: independent-pages
+  group: independent-pages-${{ github.event.pull_request.number || 'production' }}
   cancel-in-progress: false
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Exercise delivery decisions without network access
+        run: python3 -B -m unittest -v test_verify
   check:
-    if: github.repository == 'pankagsaini/lab' && github.ref == 'refs/heads/main'
+    needs: test
+    if: github.event_name != 'pull_request' && github.repository == 'pankagsaini/lab' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       changed: ${{ steps.source.outputs.changed }}
       revision: ${{ steps.source.outputs.revision }}
-      manifest: ${{ steps.stage.outputs.manifest }}
+      manifest: ${{ steps.source.outputs.manifest }}
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - name: Compare the public build with the deployed receipt
         id: source
         run: |
           set -euo pipefail
+          test "$(git ls-remote https://github.com/pankagsaini/lab.git refs/heads/main | cut -f1)" = "$GITHUB_SHA"
           sha=$(git ls-remote https://github.com/pankagsaini/volatility-lab.git refs/heads/public-site | cut -f1)
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          base=https://pankagsaini.github.io/lab
+          curl -fsS --max-time 20 "https://raw.githubusercontent.com/pankagsaini/volatility-lab/$sha/release.sha256" -o "$RUNNER_TEMP/expected"
+          test -s "$RUNNER_TEMP/expected"
+          digest=$(sha256sum "$RUNNER_TEMP/expected" | cut -d' ' -f1)
+          for pair in "build.txt build.txt" "release.sha256 served.sha256"; do
+            read -r remote local <<< "$pair"
+            status=$(curl -sS --max-time 15 -w '%{http_code}' "$base/$remote?run=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/$local")
+            [[ "$status" == 200 || "$status" == 404 ]]
+          done
+          status=$(curl -sS --max-time 15 -w '%{http_code}' "https://raw.githubusercontent.com/pankagsaini/lab/delivery/delivery.txt?run=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/receipt.txt")
+          [[ "$status" == 200 || "$status" == 404 ]]
+          result=$(python3 verify.py --compare "$RUNNER_TEMP" "$sha" "$digest")
           echo "revision=$sha" >> "$GITHUB_OUTPUT"
-          if ! curl -fsS --max-time 15 "https://pankagsaini.github.io/lab/build.txt?run=$GITHUB_RUN_ID" | grep -Fxq "$sha"; then
-            echo "changed=yes" >> "$GITHUB_OUTPUT"
-          fi
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        if: steps.source.outputs.changed == 'yes'
-        with:
-          persist-credentials: false
+          echo "manifest=$digest" >> "$GITHUB_OUTPUT"
+          echo "changed=$result" >> "$GITHUB_OUTPUT"
       - name: Verify the exact release without executing it
-        if: steps.source.outputs.changed == 'yes'
+        if: steps.source.outputs.changed == 'publish'
         id: stage
         env:
           REVISION: ${{ steps.source.outputs.revision }}
@@ -47,14 +70,14 @@ jobs:
           git clone --depth=1 --single-branch --branch public-site https://github.com/pankagsaini/volatility-lab.git "$RUNNER_TEMP/source"
           test "$(git -C "$RUNNER_TEMP/source" rev-parse HEAD)" = "$REVISION"
           python3 verify.py "$RUNNER_TEMP/source" "$RUNNER_TEMP/publish" "$REVISION"
-          echo "manifest=$(sha256sum "$RUNNER_TEMP/publish/release.sha256" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          cmp "$RUNNER_TEMP/expected" "$RUNNER_TEMP/publish/release.sha256"
       - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
-        if: steps.source.outputs.changed == 'yes'
+        if: steps.source.outputs.changed == 'publish'
         with:
           path: ${{ runner.temp }}/publish
   publish:
     needs: check
-    if: needs.check.outputs.changed == 'yes'
+    if: needs.check.outputs.changed == 'publish'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions:
@@ -68,6 +91,7 @@ jobs:
         env:
           REVISION: ${{ needs.check.outputs.revision }}
         run: |
+          test "$(git ls-remote https://github.com/pankagsaini/lab.git refs/heads/main | cut -f1)" = "$GITHUB_SHA"
           test "$(git ls-remote https://github.com/pankagsaini/volatility-lab.git refs/heads/public-site | cut -f1)" = "$REVISION"
       - id: deploy
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
@@ -87,7 +111,10 @@ jobs:
           exit 1
   receipt:
     needs: [check, publish]
-    if: needs.publish.result == 'success'
+    if: >-
+      !cancelled() && needs.check.result == 'success' &&
+      (needs.publish.result == 'success' ||
+       (needs.publish.result == 'skipped' && needs.check.outputs.changed == 'repair'))
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
@@ -101,6 +128,11 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$REVISION" =~ ^[0-9a-f]{40}$ && "$MANIFEST" =~ ^[0-9a-f]{64}$ ]]
+          test "$(git ls-remote https://github.com/pankagsaini/lab.git refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          test "$(git ls-remote https://github.com/pankagsaini/volatility-lab.git refs/heads/public-site | cut -f1)" = "$REVISION"
+          base=https://pankagsaini.github.io/lab
+          curl -fsS --max-time 15 "$base/build.txt?receipt=$GITHUB_RUN_ID" | grep -Fxq "$REVISION"
+          curl -fsS --max-time 15 "$base/release.sha256?receipt=$GITHUB_RUN_ID" | sha256sum -c <(echo "$MANIFEST  -")
           git init -q -b delivery
           git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
           git config credential.helper '!gh auth git-credential'
