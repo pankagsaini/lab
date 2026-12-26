@@ -1,11 +1,22 @@
-# Volatility Lab
+# Volatility Lab · GitHub Pages
 
-[Open the free Lab](https://pankagsaini.github.io/lab/) · [Main project](https://github.com/pankagsaini/volatility-lab)
+**[Open the free site](https://pankagsaini.github.io/lab/)** · [Open the main site](https://volatilitylab.in/) · [View the source project](https://github.com/pankagsaini/volatility-lab)
 
-Both websites use one Cloudflare feed and the same independent Google backups. The custom domain is optional. No new data collector or brokerage credential is involved.
+This repository publishes a second address for the Volatility Lab options dashboard. Bookmark the free site to keep access if the custom domain is unavailable.
 
-The independent sync checks the generated public-site branch after each website build. It runs at 09:09, 18:09 and 21:09 IST, with catch-up checks at 10:47, 19:47 and 22:47 IST. GitHub may delay scheduled starts. These times apply to history and code publication. Market quotes refresh independently while the page is open.
+Both sites cover **NIFTY, BANKNIFTY, SENSEX, FINNIFTY and MIDCPNIFTY**. You can use the same four views on either site — Volatility, Term structure, Smile and Expiry day.
 
-The build copies only the allowlisted assets after verifying their digests. It never runs the incoming site code. No CNAME, archives, Google verification files or private settings are copied. After deployment the delivery branch records the public revision, manifest digest and Actions run number. An unchanged version skips publishing.
+## What updates when?
 
-For an unscheduled release, run the existing Publish independent Lab workflow once the public-site branch is current. If a sync fails, check the last successful build.txt against the published branch before relying on any historical update. Preserve all original timestamps and missing observations.
+| Data | How it reaches this site |
+| --- | --- |
+| Market quotes | The dashboard reads the same one-minute Cloudflare feed and Google backups as the main site. Check the capture time in IST for freshness. |
+| Charts, code and historical files | GitHub Actions checks for a new [public build](https://github.com/pankagsaini/volatility-lab/tree/public-site), verifies the files and publishes changes. These files can arrive later than on the main site. |
+
+Both addresses use GitHub Pages and share market data. Changing addresses can help with a domain problem. It cannot recover a missing broker quote.
+
+## Check a publication
+
+Compare the [published revision](https://pankagsaini.github.io/lab/build.txt) with the [last successful delivery](https://github.com/pankagsaini/lab/blob/delivery/delivery.txt). If they differ, review the [sync runs](https://github.com/pankagsaini/lab/actions/workflows/sync.yml).
+
+Dashboard and model changes belong in the [main repository](https://github.com/pankagsaini/volatility-lab). This repository contains the [file checks](verify.py) and [publishing workflow](.github/workflows/sync.yml).
