@@ -3,10 +3,42 @@ import unittest
 from hashlib import sha256
 from pathlib import Path
 
-from verify import decision
+from tempfile import TemporaryDirectory
+
+from verify import decision, FILES, stage
 
 
 class Delivery(unittest.TestCase):
+    def test_replay_requires_matching_release_and_checksum(self):
+        with TemporaryDirectory() as tmp:
+            src = Path(tmp) / "build"
+            manifest = []
+            for file in sorted(FILES):
+                path = src / file
+                path.parent.mkdir(parents=True, exist_ok=True)
+                data = b'href="https://pankagsaini.github.io/lab/" /github/v1/'
+                path.write_bytes(data)
+                manifest.append(f"{sha256(data).hexdigest()}  {file}\n")
+            sealed = src / "release.sha256"
+            sealed.write_text("".join(manifest))
+            stage(src, Path(tmp) / "old", "a"*40)
+            name = "scripts/expiry-chain.js"
+            content = b"expiry-replay.json"
+            (src / name).write_bytes(content)
+            manifest = [line for line in manifest if not line.endswith("  "+name+"\n")]
+            manifest.append(f"{sha256(content).hexdigest()}  {name}\n")
+            sealed.write_text("".join(manifest))
+            with self.assertRaises(ValueError):
+                stage(src, Path(tmp) / "missing", "a"*40)
+            payload = src / "expiry-replay.json"
+            payload.write_bytes(b"{}")
+            manifest.append(f"{sha256(b'{}').hexdigest()}  {payload.name}\n")
+            sealed.write_text("".join(manifest))
+            stage(src, Path(tmp) / "new", "a"*40)
+            payload.write_bytes(b"[]")
+            with self.assertRaises(ValueError):
+                stage(src, Path(tmp) / "changed", "a"*40)
+
     def test_exact_files(self):
         rev = "a" * 40
         manifest = b"synthetic release"
