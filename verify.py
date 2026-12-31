@@ -37,6 +37,13 @@ def decision(revision, expected, served_revision, served_manifest, receipt):
 
 def stage(source, dest, revision):
     check(re.fullmatch("[0-9a-f]{40}", revision))
+    # A rollback to a release before the replay must remain possible.
+    expected = FILES
+    script = source / "scripts/expiry-chain.js"
+    check(not script.parent.is_symlink() and not script.is_symlink() and script.is_file()
+          and 0 < script.stat().st_size <= 32_000_000)
+    if b"expiry-replay.json" in script.read_bytes():
+        expected = FILES | {"expiry-replay.json"}
     for item in source.rglob("*"):
         if item.relative_to(source).parts[0] == ".git":
             continue
@@ -44,17 +51,17 @@ def stage(source, dest, revision):
         if item.is_dir():
             check(item.relative_to(source).as_posix() in {"vendor", "scripts"})
         else:
-            check(item.relative_to(source).as_posix() in FILES | {"robots.txt", "release.sha256"})
+            check(item.relative_to(source).as_posix() in expected | {"robots.txt", "release.sha256"})
             check(item.is_file() and 0 < item.stat().st_size <= 32_000_000)
     files = {}
     manifest = (source / "release.sha256").read_bytes()
     for line in manifest.decode("ascii").splitlines():
         h, file = line.split("  ")
-        check(file in FILES and file not in files)
+        check(file in expected and file not in files)
         data = (source / file).read_bytes()
         check(sha256(data).hexdigest() == h)
         files[file] = data
-    check(files.keys() == FILES and sum(map(len, files.values())) < 128_000_000)
+    check(files.keys() == expected and sum(map(len, files.values())) < 128_000_000)
     check(b'href="https://pankagsaini.github.io/lab/"' in files["index.html"])
     check(b'/github/v1/' in files["scripts/d1-feed.js"])
     dest.mkdir(exist_ok=False)
