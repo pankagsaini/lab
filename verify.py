@@ -6,13 +6,13 @@ import sys
 
 FILES = frozenset("""
 index.html daily-candle-history.json eod-chains.json eod-iv-history.json
-exchange-calendar.json expiry-volatility-models.json index-pilot-history.json
+exchange-calendar.json index-pilot-history.json
 index-research.json latest-snapshot.json live_state.json pricing-inputs.json
 secondary-latest-snapshot.json smile-history.json apple-touch-icon.png
 favicon-192.png favicon-48.png favicon-96.png icon-512.png og-image.png
 favicon.ico favicon.svg scripts/d1-feed.js scripts/desk-surface.js
 scripts/eod-desk.js scripts/expiry-chain.js scripts/index-pilot.js
-scripts/options-charts.js scripts/remaining-volatility.js scripts/snapshot-metrics.js
+scripts/options-charts.js scripts/snapshot-metrics.js
 scripts/trading-sessions.js scripts/desk-presentation.css vendor/chart.umd.js
 vendor/dashboard.css vendor/jetbrains-mono.woff2 vendor/licenses.txt
 vendor/plus-jakarta-sans.woff2
@@ -37,13 +37,7 @@ def decision(revision, expected, served_revision, served_manifest, receipt):
 
 def stage(source, dest, revision):
     check(re.fullmatch("[0-9a-f]{40}", revision))
-    # A rollback to a release before the replay must remain possible.
     expected = FILES
-    script = source / "scripts/expiry-chain.js"
-    check(not script.parent.is_symlink() and not script.is_symlink() and script.is_file()
-          and 0 < script.stat().st_size <= 32_000_000)
-    if b"expiry-replay.json" in script.read_bytes():
-        expected = FILES | {"expiry-replay.json"}
     for item in source.rglob("*"):
         if item.relative_to(source).parts[0] == ".git":
             continue
@@ -58,6 +52,7 @@ def stage(source, dest, revision):
     for line in manifest.decode("ascii").splitlines():
         h, file = line.split("  ")
         check(file in expected and file not in files)
+        check((source / file).is_file())
         data = (source / file).read_bytes()
         check(sha256(data).hexdigest() == h)
         files[file] = data

@@ -9,7 +9,7 @@ from verify import decision, FILES, stage
 
 
 class Delivery(unittest.TestCase):
-    def test_replay_requires_matching_release_and_checksum(self):
+    def test_only_current_assets_with_matching_checksums(self):
         with TemporaryDirectory() as tmp:
             src = Path(tmp) / "build"
             manifest = []
@@ -21,23 +21,24 @@ class Delivery(unittest.TestCase):
                 manifest.append(f"{sha256(data).hexdigest()}  {file}\n")
             sealed = src / "release.sha256"
             sealed.write_text("".join(manifest))
-            stage(src, Path(tmp) / "old", "a"*40)
-            name = "scripts/expiry-chain.js"
-            content = b"expiry-replay.json"
-            (src / name).write_bytes(content)
-            manifest = [line for line in manifest if not line.endswith("  "+name+"\n")]
-            manifest.append(f"{sha256(content).hexdigest()}  {name}\n")
-            sealed.write_text("".join(manifest))
+            stage(src, Path(tmp) / "current", "a"*40)
+            script = src / "scripts/expiry-chain.js"
+            original = script.read_bytes()
+            script.unlink()
             with self.assertRaises(ValueError):
                 stage(src, Path(tmp) / "missing", "a"*40)
-            payload = src / "expiry-replay.json"
-            payload.write_bytes(b"{}")
-            manifest.append(f"{sha256(b'{}').hexdigest()}  {payload.name}\n")
-            sealed.write_text("".join(manifest))
-            stage(src, Path(tmp) / "new", "a"*40)
-            payload.write_bytes(b"[]")
+            script.write_bytes(b"changed")
             with self.assertRaises(ValueError):
                 stage(src, Path(tmp) / "changed", "a"*40)
+            script.write_bytes(original)
+            for retired in ("expiry-replay.json", "expiry-volatility-models.json", "scripts/remaining-volatility.js"):
+                self.assertNotIn(retired, FILES)
+                extra = src / retired
+                extra.write_bytes(b"{}")
+                sealed.write_text("".join(manifest) + f"{sha256(b'{}').hexdigest()}  {retired}\n")
+                with self.assertRaises(ValueError):
+                    stage(src, Path(tmp) / "retired", "a"*40)
+                extra.unlink()
 
     def test_exact_files(self):
         rev = "a" * 40
