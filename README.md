@@ -4,7 +4,7 @@
 
 This repository publishes a second address for the Volatility Lab options dashboard. Bookmark the free site to keep access if the custom domain is unavailable.
 
-Both sites cover **NIFTY, BANKNIFTY, SENSEX, FINNIFTY and MIDCPNIFTY**. You can use the same four views on either site — Volatility, Term structure, Smile and Expiry day.
+Both sites cover **NIFTY, BANKNIFTY, SENSEX, FINNIFTY and MIDCPNIFTY**. Both addresses offer Volatility, Term structure and Smile.
 
 ## What updates when?
 
